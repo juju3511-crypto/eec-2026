@@ -15,7 +15,7 @@
 //  12/21 직선 잔떨림: D 비교 40 ms, KD 0.25, 예고 KD 0.2  (= 후보 2, line_tracer_230_c2)
 //  12/21 예고 150 실차: 떨림 늘고 느려지고 한 바퀴 회전까지 -> 후보 2(예고 130)로 되돌림
 //  12/21 뒤로 간 뒤 회전(LOST_BACK) 실차: 앞뒤로 덜덜거려서 폐기
-//  12/21 지금 시험: 후보 2 + 2·6번 400(130/400/800), KD 0.21, 역회전 최대 150, 예고 150, 명령 변화 제한 40
+//  12/21 지금 시험: 후보 2 + 2·6번 400(130/400/800), KD 0.21, 역회전 최대 150, 예고 150, 명령 변화 제한 평소 15 / 예고·코너 60
 //
 //  원본(상태 없는 기본 PD 버전): ../line_tracer/line_tracer.ino  <- 그대로 둠
 //  보드: Arduino Pro or Pro Mini, ATmega328P (5V, 16 MHz)
@@ -163,7 +163,9 @@ const unsigned long START_RAMP_MS = 1000; // 출발 안전장치: 출발 후 이
                                           // 조향 비율은 그대로 두고 전체 세기만 줄여서, 출발할 때도 선은 따라가요
 const int MAX_REVERSE = 150;          // 12/21 실차 시험: 255 -> 150. 코너에서 덜 꺾이면 255로
                                       //   아두이노가 리셋됐음 (팀원 코드는 -75까지만 씀). 커브를 못 돌면 100까지 올려 보기
-const int MAX_STEP = 40;              // 12/21 실차 시험: 255 -> 40. 돌 때 틱틱거림 대책 (2 ms마다 최대 40씩만 바뀜). 아직이면 30, 코너에서 늦으면 60
+const int MAX_STEP = 15;              // 12/21 실차 시험: 평소 2 ms마다 최대 15씩만 바뀜 (돌 때 틱틱거림 대책)
+const int MAX_STEP_TURN = 60;         // 급하게 꺾어야 할 때는 60까지: 예고 모드이거나, 양 끝 센서(1·7번) 중 한쪽만 검정일 때
+                                      //   양 끝이 둘 다 검정(교차로/출발선)이면 평소 값. MAX_STEP과 같게 두면 구분 안 함
                                       //   앞 <-> 뒤로 바뀔 때 0을 거쳐 부드럽게. 멈춤(0)은 바로 적용
 const bool CALIBRATE_BY_HAND = true;      // 'c' 보정 때 true: 3초 동안 손으로 선 위를 좌우로 밀기 / false: 제자리에서 좌우로 돎
                                           // (12/20: 노트북 선이 꽂힌 채로 모터가 도는 게 위험해서 손 보정. sensor_tune으로 해도 됨)
@@ -300,14 +302,15 @@ void driveOne(uint8_t pwmPin, uint8_t dirPin, int speed, bool invert, int8_t &di
 }
 
 int prevCmdL = 0, prevCmdR = 0;   // 바로 전에 보낸 바퀴 명령 (변화량 제한용)
+int stepLimit = MAX_STEP;         // 지금 쓰는 변화 제한 (loop에서 매번 MAX_STEP / MAX_STEP_TURN 중 고름)
 
 // 역회전 제한 + 변화량 제한. 멈춤(0)은 바로
 int limitCmd(int target, int &prev) {
   if (target < -MAX_REVERSE) target = -MAX_REVERSE;
   if (target == 0) { prev = 0; return 0; }
   int d = target - prev;
-  if (d > MAX_STEP) d = MAX_STEP;
-  else if (d < -MAX_STEP) d = -MAX_STEP;
+  if (d > stepLimit) d = stepLimit;
+  else if (d < -stepLimit) d = -stepLimit;
   prev += d;
   return prev;
 }
@@ -840,6 +843,10 @@ void loop() {
   }
 
   Seen s = analyze();
+
+  // 변화 제한 고르기: 예고 모드이거나 양 끝 센서 중 한쪽만 검정(코너)이면 빠르게, 아니면 부드럽게
+  bool edgeL = sensorVal[0] > DARK_TH, edgeR = sensorVal[NUM_SENSORS - 1] > DARK_TH;
+  stepLimit = (mode == M_ARMED || edgeL != edgeR) ? MAX_STEP_TURN : MAX_STEP;
 
   // ---- (A) 넓어짐 이벤트 추적 -> 마커인지 코너인지 판정 ----
   //  마커: 넓어졌다가 끝났는데 가운데 선이 그대로 있음

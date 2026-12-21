@@ -190,6 +190,7 @@ const SPEC = [
   ['drive','KEEP_DIFF','바퀴 차이 유지 (255 넘침을 반대쪽에서 빼기)',0,1,1,1,'both','const bool KEEP_DIFF = {v};'],
   ['drive','MAX_REVERSE','역회전 최대 (12/21, 255 = 제한 없음)',0,255,5,255,'both','const int MAX_REVERSE = {v};'],
   ['drive','MAX_STEP','2 ms당 명령 변화 최대 (12/21, 255 = 제한 없음)',1,255,1,255,'both','const int MAX_STEP = {v};'],
+  ['drive','MAX_STEP_TURN','예고 모드·한쪽 끝 센서만 검정일 때의 변화 최대 (12/21, 0 = 위와 같음)',0,255,1,0,'mk','const int MAX_STEP_TURN = {v};'],
   ['drive','START_RAMP_MS','출발 가속 시간 ms (12/21, 0 = 안 씀)',0,3000,100,0,'both','const unsigned long START_RAMP_MS = {v};'],
   ['drive','LOST_TURN_SPEED','선 잃었을 때 회전 속도',50,255,5,150,'pd','const int LOST_TURN_SPEED = {v};'],
   ['drive','LOST_BACK_MS','선 잃으면 회전 전에 뒤로 가는 시간 ms (12/21, 예고 없을 때만. 0 = 안 씀)',0,300,10,0,'mk','const unsigned long LOST_BACK_MS = {v};'],
@@ -446,14 +447,18 @@ class Sim {
       this.read();
       const ms = 5000 + Math.floor(this.t * 1000);
       const log = (msg, kind) => { this.events.push({t: this.t, msg, kind, x: this.x, y: this.y}); if (kind === 'marker') this.markers++; };
+      const armed = this.fw.mode === 'A';
       const c = this.fw.step(this.sv, ms, log);
       // 12/21 .ino의 setMotors와 같게: 역회전 제한 + 2 ms당 변화 제한(멈춤 0은 바로) -> 출발 가속
       const p = this.p;
+      // 12/21 .ino와 같게: 예고 모드이거나 양 끝 센서 중 한쪽만 검정이면 MAX_STEP_TURN
+      const edge = (this.sv[0] > p.DARK_TH) !== (this.sv[6] > p.DARK_TH);
+      const stepMax = p.MAX_STEP_TURN > 0 && (armed || edge) ? p.MAX_STEP_TURN : p.MAX_STEP;
       const lim = (target, k) => {
         let v = Math.max(-255, Math.min(255, target));
         if (v < -p.MAX_REVERSE) v = -p.MAX_REVERSE;
         if (v === 0) { this.prevCmd[k] = 0; return 0; }
-        const d = Math.max(-p.MAX_STEP, Math.min(p.MAX_STEP, v - this.prevCmd[k]));
+        const d = Math.max(-stepMax, Math.min(stepMax, v - this.prevCmd[k]));
         this.prevCmd[k] += d;
         return this.prevCmd[k];
       };
@@ -586,14 +591,14 @@ $('defaults').addEventListener('click', () => { P = {...DEF}; renderParams(); bu
 // 12/21: code/main2/line_tracer_230 의 지금 값 (코드를 바꾸면 여기도 같이 바꾸기)
 //   PWM 7.8 kHz + 드라이버 지연 0 은 코드가 아니라 로봇 가정 (오실로스코프상 7.8 kHz에서 듀티가 깎이지 않음)
 const PRESET_230 = {BASE_SPEED:230, KP:0.22, KD:0.21, D_SPAN_MS:40, STEER_TABLE:1, STEER_1:130, STEER_2:400, STEER_3:800,
-  KEEP_DIFF:1, MAX_REVERSE:150, MAX_STEP:40, START_RAMP_MS:1000, SPIN_SPEED:130,
+  KEEP_DIFF:1, MAX_REVERSE:150, MAX_STEP:15, MAX_STEP_TURN:60, START_RAMP_MS:1000, SPIN_SPEED:130,
   USE_MARKERS:1, SHARP_SPEED:150, SHARP_KP:0.15, SHARP_KD:0.2, SHARP_TIMEOUT_MS:300, BRAKE_MS:0, RAMP_MS:300, SIDE_TRUST_ERR:1500,
   ARC_AFTER_MARKER:1, ARC_OUTER:120, ARC_INNER:20, ARC_STOP_MS:1000, LOST_BACK_MS:0, LOST_BACK_SPEED:180,
   DARK_TH:500, LINE_MAX_WIDTH:2, MARKER_MIN_LOOPS:3, MARKER_CONFIRM_LOOPS:5, CROSS_IGNORE_MS:150, TURN_START_ERR:1500, TURN_END_ERR:500, TURN_END_LOOPS:5,
   PWM_HZ:7812, DRIVER_DELAY_US:0};
 $('preset230').addEventListener('click', () => { algo = 'mk'; $('algo').value = 'mk'; P = {...DEF, ...PRESET_230}; renderParams(); markUsed(); buildTrack(); save(); reset(); });
 // code/main2/line_tracer_200: 230 코드와 같고 기본 속도 200, 3·5번 100, 2·6번 450 (12/21 실차: 150/500이면 더 튐)
-const PRESET_200 = {...PRESET_230, MAX_STEP: 255, KP: 0.30, STEER_TABLE: 1, MAX_REVERSE: 255, BASE_SPEED: 200, STEER_1: 100, STEER_2: 450, STEER_3: 800, KD: 0.5, D_SPAN_MS: 20, SHARP_SPEED: 130, SHARP_KD: 0.8, LOST_BACK_MS: 0};   // 200 코드는 아직 D 20 ms / KD 0.5
+const PRESET_200 = {...PRESET_230, MAX_STEP: 255, MAX_STEP_TURN: 0, KP: 0.30, STEER_TABLE: 1, MAX_REVERSE: 255, BASE_SPEED: 200, STEER_1: 100, STEER_2: 450, STEER_3: 800, KD: 0.5, D_SPAN_MS: 20, SHARP_SPEED: 130, SHARP_KD: 0.8, LOST_BACK_MS: 0};   // 200 코드는 아직 D 20 ms / KD 0.5
 $('preset200').addEventListener('click', () => { algo = 'mk'; $('algo').value = 'mk'; P = {...DEF, ...PRESET_200}; renderParams(); markUsed(); buildTrack(); save(); reset(); });
 function cppText() {
   const name = algo === 'pd' ? 'line_tracer.ino' : 'line_tracer_marker.ino';
