@@ -15,7 +15,7 @@
 //  12/21 직선 잔떨림: D 비교 40 ms, KD 0.25, 예고 KD 0.2  (= 후보 2, line_tracer_230_c2)
 //  12/21 예고 150 실차: 떨림 늘고 느려지고 한 바퀴 회전까지 -> 후보 2(예고 130)로 되돌림
 //  12/21 뒤로 간 뒤 회전(LOST_BACK) 실차: 앞뒤로 덜덜거려서 폐기
-//  12/21 지금 시험: 후보 2 + 2·6번 400(130/400/800), KD 0.21, 역회전 최대 150, 예고 150, 명령 변화 제한 평소 15 / 예고·코너 60
+//  12/21 지금 시험: 후보 2 + 2·6번 400(130/400/800), KD 0.21, 역회전 평소 30 / 코너·회전 150, 예고 150, 명령 변화 제한 평소 30 / 예고·코너 60
 //
 //  원본(상태 없는 기본 PD 버전): ../line_tracer/line_tracer.ino  <- 그대로 둠
 //  보드: Arduino Pro or Pro Mini, ATmega328P (5V, 16 MHz)
@@ -161,9 +161,11 @@ const unsigned long LOOP_US = 2000;       // 제어 주기 2 ms
 const unsigned int  DEAD_TIME_US = 100;   // 방향 바꿀 때 PWM 0 유지 시간
 const unsigned long START_RAMP_MS = 1000; // 출발 안전장치: 출발 후 이 시간 동안 모터 출력을 0% -> 100%로 천천히 올림 (0 = 안 씀)
                                           // 조향 비율은 그대로 두고 전체 세기만 줄여서, 출발할 때도 선은 따라가요
-const int MAX_REVERSE = 150;          // 12/21 실차 시험: 255 -> 150. 코너에서 덜 꺾이면 255로
+const int MAX_REVERSE = 150;          // 역회전 최대 (코너·제자리 회전에서만). 코너에서 덜 꺾이면 255로
+const int MAX_REVERSE_NORMAL = 30;    // 평소 역회전 최대. 역회전은 후순위: 30은 바퀴가 겨우 안 도는 값이라 안쪽 바퀴가 빨리 멈추기만 함
+                                      //   0이면 힘이 풀려 관성으로 굴러가서 코너를 놓침(시뮬 12번 중 3~8번 완주 실패). MAX_REVERSE와 같게 두면 구분 안 함
                                       //   아두이노가 리셋됐음 (팀원 코드는 -75까지만 씀). 커브를 못 돌면 100까지 올려 보기
-const int MAX_STEP = 15;              // 12/21 실차 시험: 평소 2 ms마다 최대 15씩만 바뀜 (돌 때 틱틱거림 대책)
+const int MAX_STEP = 30;              // 평소 2 ms마다 최대 30씩만 바뀜. 12/21 실차: 15는 조향이 늦어져 더 튐 -> 30. 아직 튀면 40
 const int MAX_STEP_TURN = 60;         // 급하게 꺾어야 할 때는 60까지: 예고 모드이거나, 양 끝 센서(1·7번) 중 한쪽만 검정일 때
                                       //   양 끝이 둘 다 검정(교차로/출발선)이면 평소 값. MAX_STEP과 같게 두면 구분 안 함
                                       //   앞 <-> 뒤로 바뀔 때 0을 거쳐 부드럽게. 멈춤(0)은 바로 적용
@@ -303,10 +305,11 @@ void driveOne(uint8_t pwmPin, uint8_t dirPin, int speed, bool invert, int8_t &di
 
 int prevCmdL = 0, prevCmdR = 0;   // 바로 전에 보낸 바퀴 명령 (변화량 제한용)
 int stepLimit = MAX_STEP;         // 지금 쓰는 변화 제한 (loop에서 매번 MAX_STEP / MAX_STEP_TURN 중 고름)
+int revLimit = MAX_REVERSE;       // 지금 쓰는 역회전 최대 (loop에서 매번 MAX_REVERSE_NORMAL / MAX_REVERSE 중 고름)
 
 // 역회전 제한 + 변화량 제한. 멈춤(0)은 바로
 int limitCmd(int target, int &prev) {
-  if (target < -MAX_REVERSE) target = -MAX_REVERSE;
+  if (target < -revLimit) target = -revLimit;
   if (target == 0) { prev = 0; return 0; }
   int d = target - prev;
   if (d > stepLimit) d = stepLimit;
@@ -847,6 +850,8 @@ void loop() {
   // 변화 제한 고르기: 예고 모드이거나 양 끝 센서 중 한쪽만 검정(코너)이면 빠르게, 아니면 부드럽게
   bool edgeL = sensorVal[0] > DARK_TH, edgeR = sensorVal[NUM_SENSORS - 1] > DARK_TH;
   stepLimit = (mode == M_ARMED || edgeL != edgeR) ? MAX_STEP_TURN : MAX_STEP;
+  // 역회전은 후순위: 코너(양 끝 센서 중 한쪽만 검정)이거나 선을 놓쳐 회전 중일 때만 세게
+  revLimit = (mode == M_SPIN || edgeL != edgeR) ? MAX_REVERSE : MAX_REVERSE_NORMAL;
 
   // ---- (A) 넓어짐 이벤트 추적 -> 마커인지 코너인지 판정 ----
   //  마커: 넓어졌다가 끝났는데 가운데 선이 그대로 있음
